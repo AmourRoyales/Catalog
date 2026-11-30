@@ -7,6 +7,8 @@ import { METAL_PURITY_ORDER, METAL_LABEL, type Purity, type CadQuote } from "@/l
 import { formatPrice } from "@/lib/format";
 import { CAD_PREFILL_KEY, type CadPrefill } from "@/lib/cad-prefill";
 import type { CadCatalogItem } from "@/lib/cad-catalog";
+import { cadCodePrefix, compareCadCodes, type CadCodeSeries } from "@/lib/cad-codes";
+import { useInfiniteScroll } from "@/lib/use-infinite-scroll";
 
 type SearchDesign = {
   id: string;
@@ -57,6 +59,7 @@ function DesignCard({
             {item.design.type} · {item.design.collection}
           </p>
           <p className="text-[11px] text-gray-400 truncate">
+            {!metals.length && "No metal · not priced"}
             {metals.map((m) => `${METAL_LABEL[m]?.split(" ")[0] ?? m}: ${item.quotes[m] ? formatPrice(item.quotes[m]!.total) : "—"}`).join(" · ")}
             {metals.some((m) => item.quotes[m]?.certifiedSource === "certified") && <span className="ml-1.5 text-emerald-600">●</span>}
           </p>
@@ -73,6 +76,12 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
   const [name, setName] = useState("");
   const [metals, setMetals] = useState<Purity[]>(["14k"]);
   const [categories, setCategories] = useState<string[]>([CAD_CATEGORIES[0]]); // [] = all categories
+  // "code": browse by design code series (LRS-*, MR-*) instead of category.
+  const [browseBy, setBrowseBy] = useState<"category" | "code">("category");
+  const [codeSeries, setCodeSeries] = useState<string[]>([]); // "luxe:LRS", in pick order; [] = all codes
+  const [codeFrom, setCodeFrom] = useState("");
+  const [codeTo, setCodeTo] = useState("");
+  const [seriesList, setSeriesList] = useState<CadCodeSeries[]>([]);
   const [extraPercent, setExtraPercent] = useState(0);
   const [datasets, setDatasets] = useState<CadDataset[]>(ALL_DATASETS);
   const [showPrice, setShowPrice] = useState(true);
@@ -89,6 +98,7 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
   const [page, setPage] = useState(1);
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
+  const [loadMoreFailed, setLoadMoreFailed] = useState(false);
   const [addingAll, setAddingAll] = useState(false);
 
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
@@ -103,12 +113,20 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
 
   const requestSeq = useRef(0);
   const pricingKey = JSON.stringify([[...metals].sort(), extraPercent]);
+  // A picked series stops applying (but stays remembered) while its library is unchecked.
+  const activeSeries = useMemo(
+    () => codeSeries.filter((key) => datasets.includes(key.split(":")[0] as CadDataset)),
+    [codeSeries, datasets]
+  );
 
   async function search_(body: Record<string, unknown>) {
+    const browse = browseBy === "code"
+      ? { categories: [], codeSeries: activeSeries, codeFrom, codeTo, orderBy: "code" }
+      : { categories, codeSeries: [], orderBy: "library" };
     const res = await fetch("/api/cad-catalogs/search", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ categories, datasets, metals, extraPercent, search, mode, priceMin, priceMax, ...body }),
+      body: JSON.stringify({ datasets, metals, extraPercent, search, mode, priceMin, priceMax, ...browse, ...body }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.error || "Could not load designs.");
@@ -119,6 +137,7 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
     const seq = ++requestSeq.current;
     if (replace) setLoading(true);
     else setLoadingMore(true);
+    setLoadMoreFailed(false);
     try {
       const data = await search_({ page: pageNum });
       if (seq !== requestSeq.current) return; // a newer filter change superseded this response
@@ -126,7 +145,11 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
       setTotal(data.total ?? 0);
       setPage(pageNum);
     } catch (err) {
-      if (seq === requestSeq.current) setError(err instanceof Error ? err.message : "Could not load designs.");
+      if (seq === requestSeq.current) {
+        setError(err instanceof Error ? err.message : "Could not load designs.");
+        // Stop scroll-loading until Retry, so a failing request isn't repeated endlessly.
+        if (!replace) setLoadMoreFailed(true);
+      }
     } finally {
       if (seq === requestSeq.current) {
         setLoading(false);
@@ -153,7 +176,14 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
     const t = setTimeout(() => fetchPage(1, true), 350);
     return () => clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [categories, metals, extraPercent, datasets, search, mode, priceMin, priceMax, initialized]);
+  }, [categories, metals, extraPercent, datasets, search, mode, priceMin, priceMax, browseBy, activeSeries, codeFrom, codeTo, initialized]);
+
+  useEffect(() => {
+    fetch("/api/cad-catalogs/code-series")
+      .then((res) => (res.ok ? res.json() : { series: [] }))
+      .then((data) => setSeriesList(data.series ?? []))
+      .catch(() => setSeriesList([]));
+  }, []);
 
   useEffect(() => {
     if (!catalogId) return;
@@ -177,6 +207,10 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
         setMode(c.filters?.mode ?? "AND");
         setPriceMin(c.filters?.priceMin ?? "");
         setPriceMax(c.filters?.priceMax ?? "");
+        setBrowseBy(c.filters?.by === "code" ? "code" : "category");
+        setCodeSeries(c.filters?.codeSeries ?? []);
+        setCodeFrom(c.filters?.codeFrom ?? "");
+        setCodeTo(c.filters?.codeTo ?? "");
         const key = JSON.stringify([[...c.metals].sort(), c.extra_percent ?? 0]);
         const restored: ResultItem[] = data.items.map((item: CadCatalogItem & { tags: string[] }) => ({
           design: {
@@ -264,6 +298,13 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
+  const hasMore = results.length < total;
+  const sentinelRef = useInfiniteScroll(
+    () => fetchPage(page + 1, false),
+    tab === "designs" && hasMore && !loading && !loadingMore && !loadMoreFailed,
+    [page, results.length]
+  );
+
   function toggleDataset(d: CadDataset) {
     setDatasets((prev) => (prev.includes(d) ? prev.filter((x) => x !== d) : [...prev, d]));
   }
@@ -272,6 +313,9 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
   }
   function toggleCategory(category: string) {
     setCategories((prev) => prev.includes(category) ? prev.filter((c) => c !== category) : [...prev, category]);
+  }
+  function toggleSeries(key: string) {
+    setCodeSeries((prev) => (prev.includes(key) ? prev.filter((k) => k !== key) : [...prev, key]));
   }
 
   const available = useMemo(
@@ -301,6 +345,18 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
       return copy;
     });
   }
+  // Puts the selection in code order: series in the order picked (code mode),
+  // then in order of first appearance; numbers ascending within a series.
+  function sortSelectionByCode() {
+    setSelectedIds((prev) => {
+      const codeOf = (id: string) => selectedMap.get(id)?.design.code ?? "";
+      const order = Array.from(new Set([
+        ...(browseBy === "code" ? activeSeries.map((key) => key.split(":")[1]) : []),
+        ...prev.map((id) => cadCodePrefix(codeOf(id))),
+      ]));
+      return [...prev].sort((a, b) => compareCadCodes(codeOf(a), codeOf(b), order));
+    });
+  }
   function addAllVisible() {
     available.forEach(add);
   }
@@ -328,9 +384,11 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
   async function handleSave() {
     setError("");
     if (!name.trim()) return setError("Catalog name is required.");
-    if (metals.length === 0) return setError("Pick at least one metal.");
     if (selectedIds.length === 0) return setError("Add at least one design to the catalog.");
-    if (repricing || selectedIds.some((id) => selectedMap.get(id)?.pricingKey !== pricingKey)) return setError("Wait for selected design prices to refresh before saving.");
+    // With no metal there is nothing to price, so older prices don't block saving.
+    if (metals.length && (repricing || selectedIds.some((id) => selectedMap.get(id)?.pricingKey !== pricingKey))) {
+      return setError("Wait for selected design prices to refresh before saving.");
+    }
 
     setSaving(true);
     try {
@@ -367,10 +425,10 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
         body: JSON.stringify({
           name: name.trim(),
           metals,
-          filters: { categories, datasets, search, mode, priceMin, priceMax },
+          filters: { categories, datasets, search, mode, priceMin, priceMax, by: browseBy, codeSeries, codeFrom, codeTo },
           revision,
           extra_percent: extraPercent,
-          show_price: showPrice,
+          show_price: showPrice && metals.length > 0,
           show_branding: showBranding,
           items: rows,
         }),
@@ -399,7 +457,7 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
         <div>
           <h1 className="font-serif text-2xl text-ink">{catalogId ? "Edit CAD Catalog" : "New CAD Catalog"}</h1>
           <p className="text-sm text-gray-500 mt-0.5">
-            Add designs from multiple categories, then review your selection before saving.
+            Add designs by category or by design code series (e.g. LRS-*, MR-*), then review your selection before saving.
             {catalogId && " Changes update the existing share link."}
           </p>
         </div>
@@ -440,43 +498,23 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
           />
         </div>
 
-        <div className="grid grid-cols-1 sm:grid-cols-[2fr_1fr] gap-3">
-          <div>
-            <label className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1">
-              Categories (pick one or more)
-            </label>
-            <div className="flex flex-wrap gap-x-4 gap-y-2">
-              <label className="flex items-center gap-2 text-sm cursor-pointer">
-                <input type="checkbox" checked={categories.length === 0} onChange={() => setCategories([])} className="w-4 h-4 accent-[#3E86C6]" />
-                All categories
-              </label>
-              {CAD_CATEGORIES.map((c) => (
-                <label key={c} className="flex items-center gap-2 text-sm cursor-pointer">
-                  <input type="checkbox" checked={categories.includes(c)} onChange={() => toggleCategory(c)} className="w-4 h-4 accent-[#3E86C6]" />
-                  {c}
-                </label>
-              ))}
-            </div>
-            <p className="mt-2 text-[11px] text-gray-400">Filters change the available designs. Your selected designs stay in the catalog.</p>
-          </div>
-          <div>
-            <label className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1">
-              Extra % (on top of 20%)
-            </label>
-            <input
-              type="number"
-              min={0}
-              step={1}
-              value={extraPercent}
-              onChange={(e) => setExtraPercent(Number(e.target.value) || 0)}
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#3E86C6]"
-            />
-          </div>
+        <div>
+          <label className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1">
+            Extra % (on top of 20%)
+          </label>
+          <input
+            type="number"
+            min={0}
+            step={1}
+            value={extraPercent}
+            onChange={(e) => setExtraPercent(Number(e.target.value) || 0)}
+            className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#3E86C6]"
+          />
         </div>
 
         <div>
           <label className="block text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1.5">
-            Metals (pick one or more)
+            Metals (optional)
           </label>
           <div className="flex flex-wrap items-center gap-x-5 gap-y-2">
             {METAL_PURITY_ORDER.map((m) => (
@@ -491,6 +529,9 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
               </label>
             ))}
           </div>
+          {!metals.length && (
+            <p className="mt-2 text-[11px] text-gray-400">No metal picked: the catalog is shared without prices.</p>
+          )}
         </div>
 
         <div>
@@ -504,7 +545,9 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
               value={priceMin}
               onChange={(e) => setPriceMin(e.target.value)}
               placeholder="Min $"
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#3E86C6]"
+              disabled={!metals.length}
+              title={metals.length ? undefined : "Pick a metal to filter by price"}
+              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#3E86C6] disabled:opacity-50"
             />
             <span className="text-gray-400 text-sm">–</span>
             <input
@@ -513,7 +556,9 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
               value={priceMax}
               onChange={(e) => setPriceMax(e.target.value)}
               placeholder="Max $"
-              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#3E86C6]"
+              disabled={!metals.length}
+              title={metals.length ? undefined : "Pick a metal to filter by price"}
+              className="w-full px-3 py-2 border border-gray-200 rounded-lg text-sm focus:outline-none focus:border-[#3E86C6] disabled:opacity-50"
             />
           </div>
         </div>
@@ -537,11 +582,15 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-x-6 gap-y-2 md:col-span-2">
-          <label className="flex items-center gap-2 cursor-pointer select-none">
+        <div className="flex flex-wrap items-center gap-x-6 gap-y-2">
+          <label
+            className={`flex items-center gap-2 select-none ${metals.length ? "cursor-pointer" : "opacity-50"}`}
+            title={metals.length ? undefined : "Pick a metal to show prices"}
+          >
             <input
               type="checkbox"
-              checked={showPrice}
+              checked={showPrice && metals.length > 0}
+              disabled={!metals.length}
               onChange={(e) => setShowPrice(e.target.checked)}
               className="w-4 h-4 accent-[#3E86C6]"
             />
@@ -556,6 +605,109 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
             />
             <span className="text-sm text-gray-700">Show JeniDiam branding</span>
           </label>
+        </div>
+
+        <div className="md:col-span-2 border-t border-gray-100 pt-4">
+          <div className="flex flex-wrap items-center gap-3 mb-3">
+            <span className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide">Build catalog by</span>
+            <div className="flex rounded-lg border border-gray-200 p-0.5">
+              {([["category", "Category"], ["code", "Design code"]] as const).map(([key, label]) => (
+                <button
+                  key={key}
+                  onClick={() => setBrowseBy(key)}
+                  aria-pressed={browseBy === key}
+                  className={`px-3 py-1 text-xs font-semibold rounded-md transition ${browseBy === key ? "bg-[#3E86C6] text-white" : "text-gray-500 hover:bg-gray-50"}`}
+                >
+                  {label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {browseBy === "category" ? (
+            <div className="flex flex-wrap gap-x-4 gap-y-2">
+              <label className="flex items-center gap-2 text-sm cursor-pointer">
+                <input type="checkbox" checked={categories.length === 0} onChange={() => setCategories([])} className="w-4 h-4 accent-[#3E86C6]" />
+                All categories
+              </label>
+              {CAD_CATEGORIES.map((c) => (
+                <label key={c} className="flex items-center gap-2 text-sm cursor-pointer">
+                  <input type="checkbox" checked={categories.includes(c)} onChange={() => toggleCategory(c)} className="w-4 h-4 accent-[#3E86C6]" />
+                  {c}
+                </label>
+              ))}
+            </div>
+          ) : (
+            <div className="space-y-3">
+              {datasets.length === 0 && <p className="text-sm text-gray-400">Pick a design library to see its code series.</p>}
+              {/* Luxe first: its codes (LRS, MR, ...) follow one scheme. */}
+              {(["luxe", "design"] as CadDataset[]).filter((d) => datasets.includes(d)).map((d) => {
+                const list = seriesList.filter((sr) => sr.dataset === d);
+                if (!list.length) return null;
+                return (
+                  <div key={d}>
+                    <p className="text-[11px] text-gray-400 mb-1.5">{CAD_DATASET_LABEL[d]}</p>
+                    <div className="flex flex-wrap gap-2">
+                      {list.map((sr) => {
+                        const pos = activeSeries.indexOf(sr.key);
+                        return (
+                          <button
+                            key={sr.key}
+                            onClick={() => toggleSeries(sr.key)}
+                            aria-pressed={pos !== -1}
+                            title={`${sr.prefix}-* · ${sr.types.join(", ")}`}
+                            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg border text-xs transition ${
+                              pos !== -1 ? "border-[#3E86C6] bg-[#3E86C6]/10 text-ink" : "border-gray-200 text-gray-600 hover:border-gray-300"
+                            }`}
+                          >
+                            {pos !== -1 && activeSeries.length > 1 && (
+                              <span className="w-4 h-4 rounded-full bg-[#3E86C6] text-white text-[10px] flex items-center justify-center">{pos + 1}</span>
+                            )}
+                            <span className="font-semibold">{sr.prefix}-*</span>
+                            <span>{sr.label ?? sr.types[0]}</span>
+                            <span className="text-gray-400">{sr.count.toLocaleString()}</span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                );
+              })}
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="text-xs text-gray-600">Design number</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={codeFrom}
+                  onChange={(e) => setCodeFrom(e.target.value)}
+                  placeholder="From"
+                  aria-label="Design number from"
+                  className="w-24 px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-[#3E86C6]"
+                />
+                <span className="text-gray-400 text-sm">–</span>
+                <input
+                  type="number"
+                  min={0}
+                  value={codeTo}
+                  onChange={(e) => setCodeTo(e.target.value)}
+                  placeholder="To"
+                  aria-label="Design number to"
+                  className="w-24 px-2.5 py-1.5 border border-gray-200 rounded-lg text-xs focus:outline-none focus:border-[#3E86C6]"
+                />
+                {codeSeries.length > 0 && (
+                  <button onClick={() => setCodeSeries([])} className="ml-2 text-xs text-gray-500 hover:underline">
+                    Clear series
+                  </button>
+                )}
+              </div>
+              <p className="text-[11px] text-gray-400">
+                {activeSeries.length
+                  ? "Designs are listed in code order, series in the order you picked them. E.g. LRS-* with numbers 1–100 gives LRS-001 … LRS-0100."
+                  : "No series picked: every design is listed in code order. Pick series such as LRS-* (Ladies Solitaire Ring) or MR-* (Men's Ring)."}
+              </p>
+            </div>
+          )}
+          <p className="mt-2 text-[11px] text-gray-400">Filters change the available designs. Your selected designs stay in the catalog.</p>
         </div>
       </div>
 
@@ -631,19 +783,21 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
             </div>
           )}
 
+          {!loading && hasMore && <div ref={sentinelRef} className="h-1" aria-hidden />}
+
           {results.length > 0 && (
             <div className="px-4 py-2.5 border-t border-gray-100 flex flex-wrap items-center gap-4">
               <button onClick={addAllVisible} className="text-xs text-[#3E86C6] font-semibold hover:underline">
                 + Add all {available.length} loaded
               </button>
-              {results.length < total && (
-                <button
-                  onClick={() => fetchPage(page + 1, false)}
-                  disabled={loadingMore}
-                  className="text-xs text-gray-500 font-semibold hover:underline disabled:opacity-50"
-                >
-                  {loadingMore ? "Loading…" : `Load more (${(total - results.length).toLocaleString()} left)`}
-                </button>
+              {hasMore && (
+                <span className="text-xs text-gray-400" aria-live="polite">
+                  {loadMoreFailed ? (
+                    <button onClick={() => fetchPage(page + 1, false)} className="font-semibold text-red-500 hover:underline">
+                      Couldn&apos;t load more — Retry
+                    </button>
+                  ) : loadingMore ? "Loading more…" : `Showing ${results.length.toLocaleString()} of ${total.toLocaleString()} — scroll for more`}
+                </span>
               )}
               <button
                 onClick={addAllMatching}
@@ -662,12 +816,21 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
               {selected.length} design{selected.length === 1 ? "" : "s"} in this catalog
             </span>
             {selected.length > 0 && (
-              <button
-                onClick={() => setSelectedIds([])}
-                className="text-xs font-semibold text-red-500 hover:underline"
-              >
-                Clear all
-              </button>
+              <div className="flex items-center gap-4">
+                <button
+                  onClick={sortSelectionByCode}
+                  className="text-xs font-semibold text-[#3E86C6] hover:underline"
+                  title="Order the catalog by design code, e.g. LRS-001, LRS-002, …"
+                >
+                  Sort by code
+                </button>
+                <button
+                  onClick={() => setSelectedIds([])}
+                  className="text-xs font-semibold text-red-500 hover:underline"
+                >
+                  Clear all
+                </button>
+              </div>
             )}
           </div>
           {selected.length === 0 ? (
@@ -739,6 +902,7 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
               <div className="min-w-0">
                 <p className="text-[11px] font-semibold text-gray-500 uppercase tracking-wide mb-1.5">Price</p>
                 <div className="space-y-1 mb-4">
+                  {!metals.length && <p className="text-sm text-gray-400">No metal picked · not priced</p>}
                   {metals.map((m) => (
                     <div key={m} className="flex justify-between text-sm">
                       <span className="text-gray-600">{METAL_LABEL[m]}</span>

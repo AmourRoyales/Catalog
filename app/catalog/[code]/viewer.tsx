@@ -321,9 +321,11 @@ export default function CadCatalogViewer({
                 <p className="text-[11px] text-gray-400">{open.design_code}</p>
                 <h2 className="font-serif text-2xl text-ink mt-1">{open.design_type}</h2>
                 <div className="flex flex-wrap gap-1.5 mt-3">
-                  <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 text-gray-600">
-                    {METAL_LABEL[metal] ?? metal}
-                  </span>
+                  {metal && (
+                    <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 text-gray-600">
+                      {METAL_LABEL[metal] ?? metal}
+                    </span>
+                  )}
                   {showPrice && open.prices[metal]?.certifiedSource === "certified" && (
                     <span className="text-[11px] px-2 py-0.5 rounded bg-emerald-50 text-emerald-700">
                       Certified stone

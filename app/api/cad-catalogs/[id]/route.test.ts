@@ -70,6 +70,25 @@ describe("CAD catalog edit API", () => {
     expect(mocks.insert.mock.invocationCallOrder[0]).toBeLessThan(mocks.update.mock.invocationCallOrder[0]);
   });
 
+  it("edits a design-code catalog: new designs, order and code filters replace the old ones", async () => {
+    mocks.catalog.mockResolvedValueOnce({ _id: "catalog-1", code: "same-share-code", item_revision: "rev-1", filters: { by: "code", codeSeries: ["luxe:LRS"] } });
+    const edited = input();
+    edited.filters = { ...edited.filters, by: "code", codeSeries: ["luxe:MR", "luxe:LRS"], codeFrom: "", codeTo: "100" };
+    edited.items = ["MR-0010", "LRS-001", "LRS-0050"].map((code, i) => ({
+      ...edited.items[0], design_id: `luxe::c::Ring:${code}`, design_code: code, design_type: "Ring", display_order: i,
+    }));
+    const response = await PUT(request({ ...edited, revision: "rev-1" }), params);
+    expect(response.status).toBe(200);
+    expect(mocks.insert.mock.calls[0][0].map((r: { design_code: string; display_order: number }) => [r.design_code, r.display_order]))
+      .toEqual([["MR-0010", 0], ["LRS-001", 1], ["LRS-0050", 2]]);
+    expect(mocks.update.mock.calls[0][0]).toEqual({ _id: "catalog-1", item_revision: "rev-1" });
+    expect(mocks.update.mock.calls[0][1].$set).toMatchObject({
+      code_series: ["MR", "LRS"], categories: ["Ring"],
+      filters: { by: "code", codeSeries: ["luxe:MR", "luxe:LRS"], codeFrom: "", codeTo: "100" },
+    });
+    expect(mocks.markOld).toHaveBeenCalledWith({ catalog_id: "catalog-1", item_revision: "rev-1" }, expect.anything());
+  });
+
   it("does not replace the current catalog when writing new designs fails", async () => {
     mocks.insert.mockRejectedValueOnce(new Error("Database write failed"));
     const response = await PUT(request(input()), params);

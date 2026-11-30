@@ -1,5 +1,6 @@
 import { CAD_CATEGORIES, type CadDataset } from "@/lib/cad-constants";
 import { METAL_PURITY_ORDER, type CadQuote, type Purity } from "@/lib/cad-pricing";
+import { CAD_CODE_SERIES_KEY_RE, cadCodePrefix } from "@/lib/cad-codes";
 
 export type CadCatalogItem = {
   design_id: string;
@@ -19,6 +20,11 @@ export type CadCatalogFilters = {
   mode: "AND" | "OR";
   priceMin: string;
   priceMax: string;
+  /** How designs are browsed: by category (default) or by design code series. */
+  by?: "category" | "code";
+  codeSeries?: string[]; // `${dataset}:${prefix}`, e.g. "luxe:LRS"
+  codeFrom?: string;
+  codeTo?: string;
 };
 
 export type CadCatalogInput = {
@@ -39,8 +45,9 @@ export function cadCatalogItemFilter(catalog: { _id: unknown; item_revision?: st
 
 export function validateCadCatalog(input: CadCatalogInput): string | null {
   if (typeof input?.name !== "string" || !input.name.trim()) return "Catalog name is required.";
-  if (!Array.isArray(input.metals) || !input.metals.length || input.metals.some((m) => !METAL_PURITY_ORDER.includes(m))) {
-    return "Pick at least one valid metal.";
+  // No metals is allowed: the catalog is then shared without prices.
+  if (!Array.isArray(input.metals) || input.metals.some((m) => !METAL_PURITY_ORDER.includes(m))) {
+    return "Pick valid metals.";
   }
   if (!Number.isFinite(input.extra_percent) || input.extra_percent < 0) return "Extra percentage must be zero or greater.";
   if (!Array.isArray(input.items) || !input.items.length) return "Add at least one design to the catalog.";
@@ -61,14 +68,18 @@ export function validateCadCatalog(input: CadCatalogInput): string | null {
 
 export function cadCatalogSettings(input: CadCatalogInput) {
   const categories = Array.from(new Set(input.items.map((item) => item.design_type)));
+  // Series of the selected designs, in catalog order ("LRS", "MR").
+  const codeSeries = Array.from(new Set(input.items.map((item) => cadCodePrefix(item.design_code)).filter(Boolean)));
   const filters = input.filters;
   return {
     name: input.name.trim(),
     metals: Array.from(new Set(input.metals)),
     categories,
     category: categories.join(" · "),
+    code_series: codeSeries,
     extra_percent: input.extra_percent,
-    show_price: input.show_price !== false,
+    // Without a metal there is no price to show.
+    show_price: input.show_price !== false && input.metals.length > 0,
     show_branding: input.show_branding !== false,
     // Filters are only for browsing in the editor; changing them never
     // removes a design that was already selected from another category.
@@ -79,6 +90,12 @@ export function cadCatalogSettings(input: CadCatalogInput) {
       mode: filters.mode === "OR" ? "OR" : "AND",
       priceMin: typeof filters.priceMin === "string" ? filters.priceMin : "",
       priceMax: typeof filters.priceMax === "string" ? filters.priceMax : "",
+      by: filters.by === "code" ? "code" : "category",
+      codeSeries: Array.isArray(filters.codeSeries)
+        ? Array.from(new Set(filters.codeSeries.filter((k) => typeof k === "string" && CAD_CODE_SERIES_KEY_RE.test(k))))
+        : [],
+      codeFrom: typeof filters.codeFrom === "string" ? filters.codeFrom : "",
+      codeTo: typeof filters.codeTo === "string" ? filters.codeTo : "",
     },
   };
 }

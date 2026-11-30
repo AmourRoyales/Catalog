@@ -10,6 +10,8 @@ type CadCatalog = {
   name: string;
   metals: Purity[];
   category: string;
+  code_series?: string[];
+  filters?: { by?: "category" | "code" };
   extra_percent: number;
   show_price: boolean;
   status: string;
@@ -108,8 +110,11 @@ export default function CadCatalogsPage() {
                 <p className="text-sm font-semibold text-ink truncate">{c.name}</p>
                 <div className="flex flex-wrap gap-x-4 gap-y-0.5 text-xs text-gray-400 mt-0.5">
                   <span>{c.item_count} designs</span>
-                  <span>{c.metals?.map((m) => METAL_LABEL[m] ?? m).join(" · ")}</span>
+                  <span>{c.metals?.length ? c.metals.map((m) => METAL_LABEL[m] ?? m).join(" · ") : "No metal · no prices"}</span>
                   <span>{c.category}</span>
+                  {c.filters?.by === "code" && c.code_series?.length ? (
+                    <span title="Design code series">{c.code_series.map((p) => `${p}-*`).join(" · ")}</span>
+                  ) : null}
                   <span>+{c.extra_percent}% extra</span>
                   <span>Created {formatDate(c.created_at)}</span>
                   <span className={c.status === "active" ? "text-green-600" : ""}>

@@ -3,6 +3,7 @@ import { getCurrentUser, unauthorized } from "@/lib/auth";
 import { searchCadDesigns, getCadDesignById, type CadDataset } from "@/lib/cad-designs";
 import { computeCadQuote, type Purity, type CadQuote, type CertifiedLookup, type MeasurementCaratEstimate } from "@/lib/cad-pricing";
 import { lookupCertifiedRate, estimateCaratFromMeasurement } from "@/lib/cad-stock";
+import { CAD_CODE_SERIES_KEY_RE } from "@/lib/cad-codes";
 
 const PAGE_SIZE = 40;
 // "all" mode (select-all-matching) still bounds how many designs one
@@ -64,14 +65,21 @@ export async function POST(request: Request) {
   const mode = body.mode === "OR" ? "OR" : "AND";
   const all: boolean = body.all === true;
   // Design Finder only browses — skip the (DB-backed) pricing pass.
-  const withQuotes: boolean = body.withQuotes !== false;
+  // No metal picked: browse designs without pricing them.
+  const withQuotes: boolean = body.withQuotes !== false && metals.length > 0;
   const ids: string[] | undefined = Array.isArray(body.ids) ? body.ids.filter((x: unknown) => typeof x === "string") : undefined;
   const page = Math.max(1, Number(body.page) || 1);
   const priceMin = optionalNumber(body.priceMin);
   const priceMax = optionalNumber(body.priceMax);
   const priceFiltered = withQuotes && !ids && (priceMin != null || priceMax != null);
+  const codeSeries: string[] = Array.isArray(body.codeSeries)
+    ? body.codeSeries.filter((k: unknown): k is string => typeof k === "string" && CAD_CODE_SERIES_KEY_RE.test(k))
+    : [];
+  const codeFrom = optionalNumber(body.codeFrom);
+  const codeTo = optionalNumber(body.codeTo);
+  const orderBy = body.orderBy === "code" ? "code" : "library";
 
-  if ((!ids && datasets.length === 0) || metals.length === 0) {
+  if (!ids && datasets.length === 0) {
     return NextResponse.json({ items: [], total: 0, page, pageSize: PAGE_SIZE });
   }
 
@@ -79,7 +87,9 @@ export async function POST(request: Request) {
   // Finder) in the given order instead of running a search.
   const matched = ids
     ? ids.map(getCadDesignById).filter((d): d is NonNullable<typeof d> => !!d)
-    : searchCadDesigns({ category: categories ? undefined : category, categories, datasets, search, mode });
+    : searchCadDesigns({
+      category: categories ? undefined : category, categories, datasets, search, mode, codeSeries, codeFrom, codeTo, orderBy,
+    });
 
   const cachedLookupCertifiedRate: CertifiedLookup = memoize(
     lookupCertifiedRate,

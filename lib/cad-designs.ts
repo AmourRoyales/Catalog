@@ -7,6 +7,9 @@ import geminiTags from "@/data/gemini_tags.json";
 import luxeCad from "@/data/luxe_CAD.json";
 import { type CadDataset } from "@/lib/cad-constants";
 import { groupMatchingSets } from "@/lib/matching-set";
+import {
+  LUXE_CODE_SERIES_LABEL, cadCodeInRange, cadCodePrefix, cadCodeSeriesKey, compareCadCodes, type CadCodeSeries,
+} from "@/lib/cad-codes";
 
 export { CAD_CATEGORIES, type CadCategory, type CadDataset, CAD_DATASET_LABEL } from "@/lib/cad-constants";
 
@@ -144,18 +147,71 @@ export function searchCadDesigns(opts: {
   datasets: CadDataset[];
   search?: string;
   mode?: SearchMode;
+  /** `${dataset}:${prefix}` keys, e.g. ["luxe:LRS", "luxe:MR"]; empty = any code. */
+  codeSeries?: string[];
+  codeFrom?: number;
+  codeTo?: number;
+  /** "code": series in `codeSeries` order (else A–Z), then design number. */
+  orderBy?: "library" | "code";
 }): CadDesign[] {
   const groups = parseSearchQuery(opts.search || "");
   const all = opts.datasets.flatMap((d) => getAllCadDesigns(d));
+  const series = opts.codeSeries?.length ? new Set(opts.codeSeries) : null;
 
-  return all.filter((design) => {
+  const matched = all.filter((design) => {
     if (opts.categories?.length) {
       if (!opts.categories.includes(design.type)) return false;
     } else if (opts.category && design.type !== opts.category) return false;
+    if (series && !series.has(cadCodeSeriesKey(design.dataset, design.code))) return false;
+    if (!cadCodeInRange(design.code, opts.codeFrom, opts.codeTo)) return false;
     if (groups.length === 0) return true;
     const results = groups.map((phrases) => phrases.some((p) => tagsMatchTerm(design.tags, p)));
     return opts.mode === "OR" ? results.some(Boolean) : results.every(Boolean);
   });
+
+  if (opts.orderBy !== "code") return matched;
+  const prefixOrder = (opts.codeSeries ?? []).map((key) => key.split(":")[1]);
+  const datasetOrder = opts.datasets;
+  return matched.sort((a, b) =>
+    compareCadCodes(a.code, b.code, prefixOrder)
+    || datasetOrder.indexOf(a.dataset) - datasetOrder.indexOf(b.dataset)
+    || a.id.localeCompare(b.id));
+}
+
+// Below this many designs a series is noise (one-off or mistyped codes in
+// the older Design library); Luxe series with a known meaning always show.
+const MIN_SERIES_SIZE = 5;
+let seriesCache: CadCodeSeries[] | null = null;
+
+/** Every design code series in both libraries, largest first within each library. */
+export function getCadCodeSeries(): CadCodeSeries[] {
+  if (seriesCache) return seriesCache;
+  const byKey = new Map<string, CadCodeSeries & { typeCounts: Map<string, number> }>();
+  for (const dataset of ["luxe", "design"] as CadDataset[]) {
+    for (const design of getAllCadDesigns(dataset)) {
+      const prefix = cadCodePrefix(design.code);
+      if (!prefix) continue;
+      const key = `${dataset}:${prefix}`;
+      let s = byKey.get(key);
+      if (!s) {
+        s = {
+          key, dataset, prefix, count: 0, types: [], typeCounts: new Map(),
+          label: dataset === "luxe" ? LUXE_CODE_SERIES_LABEL[prefix] ?? null : null,
+        };
+        byKey.set(key, s);
+      }
+      s.count++;
+      s.typeCounts.set(design.type, (s.typeCounts.get(design.type) ?? 0) + 1);
+    }
+  }
+  seriesCache = Array.from(byKey.values())
+    .filter((s) => s.label || s.count >= MIN_SERIES_SIZE)
+    .map(({ typeCounts, ...s }) => ({
+      ...s,
+      types: Array.from(typeCounts.entries()).sort((a, b) => b[1] - a[1]).map(([t]) => t),
+    }))
+    .sort((a, b) => (a.dataset === b.dataset ? b.count - a.count : a.dataset === "luxe" ? -1 : 1));
+  return seriesCache;
 }
 
 // ---------------------------------------------------------------------

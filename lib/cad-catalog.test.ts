@@ -21,9 +21,31 @@ describe("CAD catalog editing data", () => {
     expect(settings.name).toBe("Cuban Designs");
     expect(settings.categories).toEqual(["Bracelet", "Necklace"]);
     expect(settings.category).toBe("Bracelet · Necklace");
-    expect(settings.filters).toEqual(input.filters);
+    expect(settings.filters).toEqual({ ...input.filters, by: "category", codeSeries: [], codeFrom: "", codeTo: "" });
     expect(settings.show_branding).toBe(false);
     expect(validateCadCatalog(input)).toBeNull();
+  });
+
+  it("saves design-code browsing so the catalog reopens the same way for editing", () => {
+    const input = catalogInput();
+    input.items = ["LRS-001", "LRS-002", "MR-0010"].map((code, i) => ({
+      ...input.items[0], design_id: `luxe::c::Ring:${code}`, design_code: code, design_type: "Ring", display_order: i,
+    }));
+    input.filters = {
+      ...input.filters, by: "code", codeSeries: ["luxe:LRS", "luxe:MR", "luxe:LRS", "bad key", "other:XX"], codeFrom: "1", codeTo: "50",
+    };
+    const settings = cadCatalogSettings(input);
+    expect(settings.filters).toMatchObject({ by: "code", codeSeries: ["luxe:LRS", "luxe:MR"], codeFrom: "1", codeTo: "50" });
+    expect(settings.code_series).toEqual(["LRS", "MR"]);
+    expect(settings.categories).toEqual(["Ring"]);
+  });
+
+  it("allows a catalog without metals, which is never shown with prices", () => {
+    const input = { ...catalogInput(), metals: [], show_price: true };
+    input.items = input.items.map((item) => ({ ...item, prices: {} }));
+    expect(validateCadCatalog(input)).toBeNull();
+    expect(cadCatalogSettings(input)).toMatchObject({ metals: [], show_price: false });
+    expect(validateCadCatalog({ ...input, metals: ["Gold" as never] })).toMatch(/valid metals/);
   });
 
   it("rejects empty catalogs, duplicate designs and missing metal prices", () => {
