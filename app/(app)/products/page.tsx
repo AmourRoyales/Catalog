@@ -5,6 +5,7 @@ import Link from "next/link";
 import { CATEGORIES, SUBCATEGORIES, DIAMOND_SHAPES } from "@/lib/jewelry-options";
 import { formatPrice } from "@/lib/format";
 import { downloadProduct, downloadMany } from "@/lib/download";
+import { useInfiniteScroll } from "@/lib/use-infinite-scroll";
 
 type Media = {
   file_url: string;
@@ -119,6 +120,10 @@ export default function ProductsPage() {
   }, [products, search, category, subcategory, stoneShape, status]);
 
   const visible = filtered.slice(0, visibleCount);
+  const hasMore = filtered.length > visibleCount;
+  // Start from the top batch again whenever the filters change.
+  useEffect(() => setVisibleCount(PAGE_SIZE), [search, category, subcategory, stoneShape, status]);
+  const sentinelRef = useInfiniteScroll(() => setVisibleCount((c) => c + PAGE_SIZE), hasMore, [visibleCount]);
 
   const catLabel = (v: string) => CATEGORIES.find((c) => c.value === v)?.label ?? v;
 
@@ -340,14 +345,9 @@ export default function ProductsPage() {
             ))}
           </div>
 
-          {filtered.length > visibleCount && (
-            <div className="text-center py-6">
-              <button
-                onClick={() => setVisibleCount((c) => c + PAGE_SIZE)}
-                className="text-sm text-[#3E86C6] font-semibold hover:underline"
-              >
-                Load more ({filtered.length - visibleCount} remaining)
-              </button>
+          {hasMore && (
+            <div ref={sentinelRef} className="text-center py-6 text-sm text-gray-400" aria-live="polite">
+              Loading more products…
             </div>
           )}
         </>
