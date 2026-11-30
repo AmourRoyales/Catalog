@@ -727,8 +727,12 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
       </div>
 
       {tab === "designs" ? (
-        <div className="bg-surface border border-gray-200 rounded-xl overflow-hidden">
-          <div className="px-4 py-3 border-b border-gray-100 flex items-center gap-2">
+        // No overflow-hidden here: it would stop the header below from sticking.
+        <div className="bg-surface border border-gray-200 rounded-xl">
+          {/* Sticks to the top while scrolling, so the add-all actions stay in reach.
+              top-14 clears the fixed mobile top bar. */}
+          <div className="sticky top-14 md:top-0 z-10 bg-surface rounded-t-xl border-b border-gray-100 shadow-[0_1px_0_rgba(0,0,0,0.02)]">
+          <div className="px-4 py-3 flex items-center gap-2">
             <span className="text-sm font-semibold text-ink shrink-0">
               {loading ? "Searching…" : `${total.toLocaleString()} designs`}
             </span>
@@ -749,6 +753,27 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
                 </button>
               ))}
             </div>
+          </div>
+          <div className="px-4 pb-3 flex flex-wrap items-center gap-2">
+            <button
+              onClick={addAllMatching}
+              disabled={addingAll || loading || total === 0}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg bg-[#3E86C6] text-white hover:bg-[#2f6fa8] transition disabled:opacity-50"
+            >
+              {addingAll ? "Adding…" : `+ Select all ${total.toLocaleString()} matching`}
+            </button>
+            <button
+              onClick={addAllVisible}
+              disabled={loading || available.length === 0}
+              className="px-3 py-1.5 text-xs font-semibold rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 transition disabled:opacity-50"
+            >
+              + Add {available.length.toLocaleString()} loaded
+            </button>
+            <span className="ml-auto text-xs text-gray-400">
+              {selectedIds.length.toLocaleString()} in catalog
+              {!loading && hasMore && ` · showing ${results.length.toLocaleString()} of ${total.toLocaleString()}`}
+            </span>
+          </div>
           </div>
           <p className="px-4 py-1.5 text-[10px] text-gray-400 border-b border-gray-100">
             Same as Design Finder — comma-separate terms ({mode}); write &quot;OR&quot; inside a term for any-of, e.g. &quot;2mm Each Round OR 0.2ct Each Princess&quot;.
@@ -785,27 +810,13 @@ export default function CadCatalogEditor({ catalogId }: { catalogId?: string }) 
 
           {!loading && hasMore && <div ref={sentinelRef} className="h-1" aria-hidden />}
 
-          {results.length > 0 && (
-            <div className="px-4 py-2.5 border-t border-gray-100 flex flex-wrap items-center gap-4">
-              <button onClick={addAllVisible} className="text-xs text-[#3E86C6] font-semibold hover:underline">
-                + Add all {available.length} loaded
-              </button>
-              {hasMore && (
-                <span className="text-xs text-gray-400" aria-live="polite">
-                  {loadMoreFailed ? (
-                    <button onClick={() => fetchPage(page + 1, false)} className="font-semibold text-red-500 hover:underline">
-                      Couldn&apos;t load more — Retry
-                    </button>
-                  ) : loadingMore ? "Loading more…" : `Showing ${results.length.toLocaleString()} of ${total.toLocaleString()} — scroll for more`}
-                </span>
-              )}
-              <button
-                onClick={addAllMatching}
-                disabled={addingAll}
-                className="text-xs text-ink font-semibold hover:underline disabled:opacity-50"
-              >
-                {addingAll ? "Adding…" : `Select all ${total.toLocaleString()} matching`}
-              </button>
+          {!loading && hasMore && (
+            <div className="px-4 py-3 border-t border-gray-100 text-center text-xs text-gray-400" aria-live="polite">
+              {loadMoreFailed ? (
+                <button onClick={() => fetchPage(page + 1, false)} className="font-semibold text-red-500 hover:underline">
+                  Couldn&apos;t load more — Retry
+                </button>
+              ) : loadingMore ? "Loading more designs…" : "Scroll for more"}
             </div>
           )}
         </div>
