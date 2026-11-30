@@ -293,34 +293,39 @@ export default function CadCatalogViewer({
           className="fixed inset-0 z-50 bg-black/70 flex items-center justify-center p-3 sm:p-6"
           onClick={() => setOpen(null)}
         >
+          {/* CAD on top at full width, details below: CAD sheets carry small
+              dimension text, so the drawing gets all the room it can. */}
           <div
-            className="bg-surface rounded-2xl w-full max-w-4xl max-h-[92vh] overflow-y-auto"
+            className="bg-surface rounded-2xl w-full max-w-6xl max-h-[94vh] overflow-y-auto"
             onClick={(e) => e.stopPropagation()}
           >
-            <div className="grid grid-cols-1 md:grid-cols-2">
-              <div className="bg-[#0d1520]">
-                <div className="aspect-square flex items-center justify-center relative">
-                  <img src={open.cad_url} alt={open.design_code} className="w-full h-full object-contain" />
-                  {showBranding && (
-                    <img
-                      src="/watermark.png"
-                      alt=""
-                      aria-hidden
-                      className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 w-2/5 max-w-[220px] select-none"
-                    />
-                  )}
-                </div>
-              </div>
-              <div className="p-6 relative">
-                <button
-                  onClick={() => setOpen(null)}
-                  className="absolute top-4 right-4 w-8 h-8 rounded-full bg-gray-100 text-gray-500 hover:bg-gray-200 transition text-lg leading-none"
-                >
-                  ×
-                </button>
+            <div className="relative bg-white rounded-t-2xl overflow-hidden">
+              <img
+                src={open.cad_url}
+                alt={open.design_code}
+                className="block w-full h-auto max-h-[calc(94vh-7rem)] object-contain"
+              />
+              {showBranding && (
+                <img
+                  src="/watermark.png"
+                  alt=""
+                  aria-hidden
+                  className="pointer-events-none absolute bottom-3 left-1/2 -translate-x-1/2 w-2/5 max-w-[220px] select-none"
+                />
+              )}
+              <button
+                onClick={() => setOpen(null)}
+                aria-label="Close"
+                className="absolute top-3 right-3 w-9 h-9 rounded-full bg-black/60 text-white hover:bg-black/80 transition text-xl leading-none"
+              >
+                ×
+              </button>
+            </div>
+            <div className="px-6 py-4 flex flex-wrap items-center justify-between gap-x-6 gap-y-2">
+              <div className="min-w-0">
                 <p className="text-[11px] text-gray-400">{open.design_code}</p>
-                <h2 className="font-serif text-2xl text-ink mt-1">{open.design_type}</h2>
-                <div className="flex flex-wrap gap-1.5 mt-3">
+                <div className="flex flex-wrap items-center gap-x-3 gap-y-1.5">
+                  <h2 className="font-serif text-2xl text-ink">{open.design_type}</h2>
                   {metal && (
                     <span className="text-[11px] px-2 py-0.5 rounded bg-gray-100 text-gray-600">
                       {METAL_LABEL[metal] ?? metal}
@@ -332,12 +337,12 @@ export default function CadCatalogViewer({
                     </span>
                   )}
                 </div>
-                {showPrice && (
-                  <p className="font-serif text-3xl text-ink mt-5">
-                    {formatPrice(open.prices[metal]?.price)}
-                  </p>
-                )}
               </div>
+              {showPrice && (
+                <p className="font-serif text-3xl text-ink">
+                  {formatPrice(open.prices[metal]?.price)}
+                </p>
+              )}
             </div>
           </div>
         </div>
